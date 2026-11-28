@@ -1,8 +1,8 @@
 /* Funcionamento offline – Escala Irmãos do Estacionamento
-   A CADA ATUALIZAÇÃO PUBLICADA, aumente o número abaixo (v1 → v2 → v3 ...).
+   A CADA ATUALIZAÇÃO PUBLICADA, aumente o número abaixo (1 → 2 → 3 ...).
    É isso que faz celulares e PCs baixarem a versão nova. */
 const PREFIXO = 'escala-estac-v';
-const CACHE = PREFIXO + '1';
+const CACHE = PREFIXO + '2';
 const ARQUIVOS = [
   './',
   './index.html',
@@ -20,7 +20,7 @@ self.addEventListener('install', e => {
   self.skipWaiting();
 });
 
-// remove SOMENTE versões antigas deste app (não mexe no cache do app da Porta)
+// remove SOMENTE versões antigas deste app (não mexe nos caches dos outros apps)
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()

@@ -2,7 +2,7 @@
 /* =========================================================
    Escala – Irmãos do Estacionamento (app separado do app da Porta)
    Dados salvos no navegador (localStorage) — chave própria,
-   não mistura com o app dos Auxiliares da Porta.
+   não mistura com os outros apps.
    ========================================================= */
 const STORAGE_KEY = 'escalaEstacionamento.v1';
 const LAST_KEY = 'escalaEstacionamento.ultima';
@@ -12,7 +12,6 @@ const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const DIAS_NOMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-const ID_TODOS = 'todos';
 
 /* ---------- utilidades ---------- */
 const mod = (a, n) => ((a % n) + n) % n;
@@ -100,7 +99,7 @@ function datasDoPeriodo(e, ano, mes /* null = ano todo */) {
   return out;
 }
 
-/* Todos os cultos do mês (quinta, sábado e domingo) em ordem de data */
+/* Todos os cultos do mês (usado só na exportação do Excel) */
 function cultosDoMes(escalas, ano, mes) {
   const out = [];
   escalas.forEach(e => datasDoPeriodo(e, ano, mes).forEach(t => out.push({ t, e })));
@@ -119,15 +118,28 @@ const state = {
   adm: false
 };
 
-(function escolherEscalaInicial() {
+/* Escala do próximo culto (hoje ou o primeiro depois de hoje) */
+function escalaDoProximoCulto() {
+  const h = hojeUTC();
+  let melhor = null, menor = Infinity;
+  state.dados.escalas.forEach(e => {
+    const dif = mod(e.dia - new Date(h).getUTCDay(), 7);
+    if (dif < menor) { menor = dif; melhor = e.id; }
+  });
+  return melhor || state.dados.escalas[0].id;
+}
+
+/* Abre pelo link (?escala=), senão a última aba usada, senão a do próximo culto */
+function escolherEscalaInicial() {
   const param = new URLSearchParams(location.search).get('escala');
-  const ids = [ID_TODOS].concat(state.dados.escalas.map(e => e.id));
+  const ids = state.dados.escalas.map(e => e.id);
   if (param && ids.includes(param)) state.escId = param;
   else if (ids.includes(localStorage.getItem(LAST_KEY))) state.escId = localStorage.getItem(LAST_KEY);
-  else state.escId = ID_TODOS;
-})();
+  else state.escId = escalaDoProximoCulto();
+}
+escolherEscalaInicial();
 
-const escAtual = () => state.dados.escalas.find(e => e.id === state.escId) || null;
+const escAtual = () => state.dados.escalas.find(e => e.id === state.escId) || state.dados.escalas[0];
 
 /* ---------- render ---------- */
 const $ = id => document.getElementById(id);
@@ -140,9 +152,8 @@ function render() {
 }
 
 function renderAbas() {
-  const abas = [{ id: ID_TODOS, nome: 'Todos os cultos' }].concat(state.dados.escalas);
-  $('abas').innerHTML = abas.map(e =>
-    `<button class="aba ${e.id === state.escId ? 'ativa' : ''}" data-id="${esc(e.id)}">${esc(e.nome)}</button>`
+  $('abas').innerHTML = state.dados.escalas.map(e =>
+    `<button class="aba ${e.id === escAtual().id ? 'ativa' : ''}" data-id="${esc(e.id)}">${esc(e.nome)}</button>`
   ).join('');
 }
 
@@ -171,18 +182,11 @@ function cardHTML(e, t, h, proximo, rotulo) {
 function renderLista() {
   const e = escAtual();
   const h = hojeUTC();
-  let itens;
-  if (!e) {
-    $('tituloEscala').textContent = 'Todos os cultos';
-    itens = cultosDoMes(state.dados.escalas, state.ano, state.mes);
-  } else {
-    $('tituloEscala').textContent = e.nome;
-    itens = datasDoPeriodo(e, state.ano, state.mes).map(t => ({ t, e }));
-  }
-  const proximo = (itens.find(x => x.t >= h) || {}).t;
-  $('lista').innerHTML = itens.map(x =>
-    cardHTML(x.e, x.t, h, proximo, e ? DIAS_CURTOS[x.e.dia] : DIAS_NOMES[x.e.dia])
-  ).join('') || '<div class="vazio">Nenhum culto neste mês.</div>';
+  $('tituloEscala').textContent = e.nome;
+  const datas = datasDoPeriodo(e, state.ano, state.mes);
+  const proximo = datas.find(t => t >= h);
+  $('lista').innerHTML = datas.map(t => cardHTML(e, t, h, proximo, DIAS_CURTOS[e.dia])).join('')
+    || '<div class="vazio">Nenhum culto neste mês.</div>';
 }
 
 /* ---------- ADM ---------- */
@@ -216,16 +220,17 @@ function blocoCiclo(e) {
 }
 
 function blocoGeral() {
+  const e = escAtual();
   return `
     <h3>Exportar / Importar</h3>
     <div class="acoes">
-      ${escAtual() ? `<button class="sec" id="admXlsx">Exportar Excel – ${esc(escAtual().curto)} ${state.ano}</button>` : ''}
+      <button class="sec" id="admXlsx">Exportar Excel – ${esc(e.curto)} ${state.ano}</button>
       <button class="sec" id="admXlsxTodas">Exportar Excel – todos os cultos ${state.ano}</button>
       <button class="sec" id="admJson">Exportar JSON (backup)</button>
       <label class="sec arquivo">Importar JSON<input type="file" id="admImport" accept=".json,application/json" hidden></label>
     </div>
     <h3>Links diretos</h3>
-    <div class="links">${[{ id: ID_TODOS, nome: 'Todos os cultos' }].concat(state.dados.escalas).map(x => {
+    <div class="links">${state.dados.escalas.map(x => {
       const url = `${location.origin}${location.pathname}?escala=${x.id}`;
       return `<div><span>${esc(x.nome)}</span><button class="mini" data-copy="${esc(url)}">Copiar link</button></div>`;
     }).join('')}</div>
@@ -239,13 +244,6 @@ function renderAdm() {
   if (!state.adm) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   const e = escAtual();
-  if (!e) {
-    box.innerHTML = `
-      <h2>Administração</h2>
-      <p class="ajuda">Para editar os irmãos, abra a aba <strong>Quinta</strong>, <strong>Sábado</strong> ou <strong>Domingo</strong>.</p>
-      ${blocoGeral()}`;
-    return;
-  }
   box.innerHTML = `
     <h2>Administração — ${esc(e.nome)}</h2>
     <label class="campo">Data do 1º culto do ciclo (Semana 1)
@@ -286,7 +284,6 @@ function persistir() { salvar(state.dados); render(); }
    ========================================================= */
 const COR_CABECALHO = 'D1FAE5';
 
-/* linhas de uma escala: [{ cab: true|false, valores: [...] }] */
 function linhasEscala(e, ano) {
   const cab = ['Data'].concat(e.posicoes.map(p => p.nome));
   const out = [];
@@ -302,7 +299,6 @@ function linhasEscala(e, ano) {
   return out;
 }
 
-/* todos os cultos juntos, mês a mês (igual à planilha) */
 function linhasTodos(escalas, ano) {
   const out = [];
   for (let m = 0; m < 12; m++) {
@@ -325,7 +321,6 @@ function planilhaXML(linhas, larguras) {
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${cols}</cols><sheetData>${rows}</sheetData></worksheet>`;
 }
 
-/* abas: [{ nome, linhas, larguras }] */
 function arquivosXlsx(abas) {
   const nomesAbas = abas.map(a => a.nome.replace(/[\\/?*[\]:]/g, '').slice(0, 31));
   const f = {};
@@ -343,7 +338,6 @@ function arquivosXlsx(abas) {
   return f;
 }
 
-/* ZIP simples (sem compressão) para montar o .xlsx */
 const CRC_TAB = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
@@ -359,13 +353,13 @@ function zipar(arquivos) {
     const nb = enc.encode(nome), dados = enc.encode(arquivos[nome]), crc = crc32(dados);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
-    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint16(12, 0x21, true);
     lh.setUint32(14, crc, true); lh.setUint32(18, dados.length, true); lh.setUint32(22, dados.length, true);
-    lh.setUint16(26, nb.length, true); lh.setUint16(28, 0, true);
+    lh.setUint16(26, nb.length, true);
     partes.push(new Uint8Array(lh.buffer), nb, dados);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
-    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true);
+    ch.setUint16(14, 0x21, true);
     ch.setUint32(16, crc, true); ch.setUint32(20, dados.length, true); ch.setUint32(24, dados.length, true);
     ch.setUint16(28, nb.length, true); ch.setUint32(42, pos, true);
     central.push(new Uint8Array(ch.buffer), nb);
@@ -412,16 +406,16 @@ document.addEventListener('click', ev => {
     navigator.clipboard?.writeText(b.dataset.copy).then(() => alert('Link copiado!'), () => prompt('Copie o link:', b.dataset.copy));
     return;
   }
-  if (b.dataset.del !== undefined && e) {
+  if (b.dataset.del !== undefined) {
     if (e.ciclo.length <= 1) return alert('O ciclo precisa ter pelo menos 1 semana.');
     if (!lerFormulario(e)) return;
     e.ciclo.splice(+b.dataset.del, 1); persistir(); return;
   }
-  if (b.dataset.add !== undefined && e) {
+  if (b.dataset.add !== undefined) {
     if (!lerFormulario(e)) return;
     e.ciclo.push(e.posicoes.map(() => [])); persistir(); return;
   }
-  if (b.dataset.gerar !== undefined && e) {
+  if (b.dataset.gerar !== undefined) {
     const nomes = $('admNomes').value.split('\n').map(x => x.trim()).filter(Boolean);
     if (!nomes.length) return alert('Informe os nomes.');
     if (!confirm(`Substituir o ciclo atual por um rodízio de ${nomes.length} irmão(s)?`)) return;
@@ -438,16 +432,16 @@ document.addEventListener('click', ev => {
       if (prompt('Senha do ADM:') === state.dados.pin) { state.adm = true; render(); $('adm').scrollIntoView({ behavior: 'smooth' }); }
       else alert('Senha incorreta.');
       break;
-    case 'admSalvar': if (e && lerFormulario(e)) { persistir(); alert('Alterações salvas.'); } break;
+    case 'admSalvar': if (lerFormulario(e)) { persistir(); alert('Alterações salvas.'); } break;
     case 'admRestaurar': {
-      if (!e) break;
       if (!confirm(`Restaurar "${e.nome}" para os dados originais? As alterações desta escala serão perdidas.`)) return;
       const orig = dadosPadrao().escalas.find(x => x.id === e.id);
       const i = state.dados.escalas.findIndex(x => x.id === e.id);
-      state.dados.escalas[i] = orig; persistir(); break;
+      if (orig) { state.dados.escalas[i] = orig; persistir(); }
+      break;
     }
     case 'admXlsx':
-      if (e) exportarExcel([{ nome: e.curto, linhas: linhasEscala(e, state.ano), larguras: [12, 30] }],
+      exportarExcel([{ nome: e.curto, linhas: linhasEscala(e, state.ano), larguras: [12, 30] }],
         `Estacionamento_${e.curto}_${state.ano}`);
       break;
     case 'admXlsxTodas':
@@ -475,11 +469,11 @@ document.addEventListener('change', ev => {
   rd.onload = () => {
     try {
       const d = JSON.parse(rd.result);
-      if (!d || !Array.isArray(d.escalas)) throw new Error('formato inválido');
-      if (d.escalas.some(x => x.tipo === 'grupos' || x.id === 'jovens')) throw new Error('este arquivo é do app dos Auxiliares da Porta');
+      if (!d || !Array.isArray(d.escalas) || !d.escalas.length) throw new Error('formato inválido');
+      if (d.app || d.escalas.some(x => x.tipo === 'grupos' || x.id === 'jovens')) throw new Error('este arquivo não é do app do Estacionamento');
       if (!confirm('Substituir todos os dados do app por este arquivo?')) return;
       state.dados = d;
-      if (state.escId !== ID_TODOS && !d.escalas.some(x => x.id === state.escId)) state.escId = ID_TODOS;
+      if (!d.escalas.some(x => x.id === state.escId)) state.escId = d.escalas[0].id;
       persistir(); alert('Dados importados.');
     } catch (err) { alert('Arquivo JSON inválido: ' + err.message); }
   };
